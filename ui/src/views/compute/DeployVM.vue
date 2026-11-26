@@ -341,15 +341,19 @@
                               @handle-search-filter="($event) => handleSearchFilter('diskOfferings', $event)"
                             ></disk-offering-selection>
                             <disk-size-selection
-                              v-if="overrideDiskOffering && (overrideDiskOffering.iscustomized || overrideDiskOffering.iscustomizediops)"
+                              v-if="(overrideDiskOffering && (overrideDiskOffering.iscustomized || overrideDiskOffering.iscustomizediops || overrideDiskOffering.encrypt)) || (serviceOffering && serviceOffering.encryptroot)"
                               input-decorator="rootdisksize"
                               :preFillContent="dataPreFill"
                               :minDiskSize="dataPreFill.minrootdisksize"
                               :rootDiskSelected="overrideDiskOffering"
-                              :isCustomized="overrideDiskOffering.iscustomized"
+                              :isCustomized="overrideDiskOffering && overrideDiskOffering.iscustomized"
+                              :kmsKeys="options.kmsKeys"
+                              :loadingKmsKeys="loading.kmsKeys"
+                              :computeOfferingEncryptRoot="serviceOffering && serviceOffering.encryptroot"
                               @handler-error="handlerError"
                               @update-disk-size="updateFieldValue"
-                              @update-root-disk-iops-value="updateIOPSValue"/>
+                              @update-root-disk-iops-value="updateIOPSValue"
+                              @update-root-kms-key="updateRootKmsKey"/>
                             <a-form-item class="form-item-hidden">
                               <a-input v-model:value="form.rootdisksize"/>
                             </a-form-item>
@@ -394,14 +398,17 @@
                       @handle-search-filter="($event) => handleSearchFilter('diskOfferings', $event)"
                     ></disk-offering-selection>
                     <disk-size-selection
-                      v-if="diskOffering && (diskOffering.iscustomized || diskOffering.iscustomizediops)"
+                      v-if="diskOffering && (diskOffering.iscustomized || diskOffering.iscustomizediops || diskOffering.encrypt)"
                       input-decorator="size"
                       :preFillContent="dataPreFill"
                       :diskSelected="diskSelected"
                       :isCustomized="diskOffering.iscustomized"
+                      :kmsKeys="options.kmsKeys"
+                      :loadingKmsKeys="loading.kmsKeys"
                       @handler-error="handlerError"
                       @update-disk-size="updateFieldValue"
-                      @update-iops-value="updateIOPSValue"/>
+                      @update-iops-value="updateIOPSValue"
+                      @update-data-kms-key="updateDataKmsKey"/>
                     <a-form-item class="form-item-hidden">
                       <a-input v-model:value="form.size"/>
                     </a-form-item>
@@ -459,6 +466,9 @@
                     :value="securitygroupids"
                     :loading="loading.networks"
                     :preFillContent="dataPreFill"
+                    :domainId="owner.domainid"
+                    :account="owner.account"
+                    :projectId="owner.projectid"
                     @select-security-group-item="($event) => updateSecurityGroups($event)"></security-group-selection>
                 </template>
               </a-step>
@@ -928,6 +938,7 @@
 import { ref, reactive, toRaw, nextTick, h } from 'vue'
 import { Button, message } from 'ant-design-vue'
 import { getAPI, postAPI } from '@/api'
+import { isAdmin } from '@/role'
 import _ from 'lodash'
 import { mixin, mixinDevice } from '@/utils/mixin.js'
 import store from '@/store'
@@ -1049,7 +1060,8 @@ export default {
         keyboards: [],
         bootTypes: [],
         bootModes: [],
-        ioPolicyTypes: []
+        ioPolicyTypes: [],
+        kmsKeys: []
       },
       rowCount: {},
       loading: {
@@ -1070,7 +1082,8 @@ export default {
         pods: false,
         clusters: false,
         hosts: false,
-        groups: false
+        groups: false,
+        kmsKeys: false
       },
       owner: {
         projectid: store.getters.project?.id,
@@ -1232,6 +1245,7 @@ export default {
       return _.map(this.affinityGroups, 'id')
     },
     params () {
+      const listAll = isAdmin()
       return {
         serviceOfferings: {
           list: 'listServiceOfferings',
@@ -1279,7 +1293,7 @@ export default {
             domainid: this.owner.domainid,
             projectid: this.owner.projectid,
             keyword: undefined,
-            listall: false
+            listall: listAll
           }
         },
         sshKeyPairs: {
@@ -1287,8 +1301,11 @@ export default {
           options: {
             page: 1,
             pageSize: 10,
+            account: this.owner.account,
+            domainid: this.owner.domainid,
+            projectid: this.owner.projectid,
             keyword: undefined,
-            listall: false
+            listall: listAll
           }
         },
         userDatas: {
@@ -1296,8 +1313,11 @@ export default {
           options: {
             page: 1,
             pageSize: 10,
+            account: this.owner.account,
+            domainid: this.owner.domainid,
+            projectid: this.owner.projectid,
             keyword: undefined,
-            listall: false
+            listall: listAll
           }
         },
         networks: {
@@ -1493,6 +1513,9 @@ export default {
       return tabList
     },
     showSecurityGroupSection () {
+      if (this.zone && this.zone.networktype === 'Basic') {
+        return true
+      }
       if (this.networks.length < 1) {
         return false
       }
@@ -1718,6 +1741,22 @@ export default {
   serviceOffering (oldValue, newValue) {
     if (oldValue && newValue && oldValue.id !== newValue.id) {
       this.dynamicscalingenabled = this.isDynamicallyScalable()
+      // Fetch KMS keys if encryption is enabled
+      if (newValue && newValue.encryptroot && this.zoneId) {
+        this.fetchKmsKeys()
+      }
+    }
+  },
+  diskOffering (newValue) {
+    // Fetch KMS keys if encryption is enabled
+    if (newValue && newValue.encrypt && this.zoneId) {
+      this.fetchKmsKeys()
+    }
+  },
+  overrideDiskOffering (newValue) {
+    // Fetch KMS keys if encryption is enabled
+    if (newValue && newValue.encrypt && this.zoneId) {
+      this.fetchKmsKeys()
     }
   },
   template (oldValue, newValue) {
@@ -1912,7 +1951,7 @@ export default {
       }
       this.fetchBootTypes()
       this.fetchBootModes()
-      this.fetchInstaceGroups()
+      this.fetchInstanceGroups()
       this.fetchIoPolicyTypes()
       nextTick().then(() => {
         ['name', 'keyboard', 'boottype', 'bootmode', 'userdata', 'iothreadsenabled', 'iodriverpolicy', 'nicmultiqueuenumber', 'nicpackedvirtqueues'].forEach(this.fillValue)
@@ -1968,7 +2007,7 @@ export default {
         { id: 'storage_specific', description: 'storage_specific' }
       ]
     },
-    fetchInstaceGroups () {
+    fetchInstanceGroups () {
       this.options.instanceGroups = []
       getAPI('listInstanceGroups', {
         account: this.$store.getters.project?.id ? null : this.$store.getters.userInfo.account,
@@ -1984,6 +2023,31 @@ export default {
     fetchNetwork () {
       const param = this.params.networks
       this.fetchOptions(param, 'networks')
+    },
+    fetchKmsKeys () {
+      if (!this.zoneId) {
+        return
+      }
+      this.loading.kmsKeys = true
+      this.options.kmsKeys = []
+      getAPI('listKMSKeys', {
+        zoneid: this.zoneId,
+        account: this.owner.account,
+        domainid: this.owner.domainid,
+        projectid: this.owner.projectid,
+        purpose: 'volume'
+      }).then(response => {
+        const kmskeyMap = response.listkmskeysresponse.kmskey || []
+        if (kmskeyMap.length > 0) {
+          this.options.kmsKeys = kmskeyMap
+        } else {
+          this.options.kmsKeys = null
+        }
+      }).catch(() => {
+        this.options.kmsKeys = null
+      }).finally(() => {
+        this.loading.kmsKeys = false
+      })
     },
     resetData () {
       this.vm = {
@@ -2008,6 +2072,12 @@ export default {
       this.zoneSelected = false
       this.formRef.value.resetFields()
       this.fetchData()
+    },
+    updateRootKmsKey (value) {
+      this.form.rootkmskeyid = value
+    },
+    updateDataKmsKey (value) {
+      this.form.datakmskeyid = value
     },
     updateFieldValue (name, value) {
       if (name === 'templateid') {
@@ -2372,6 +2442,10 @@ export default {
             deployVmData['details[0].memory'] = values.memory
           }
         }
+        // Add root disk KMS key if selected (optional - falls back to legacy passphrase if not provided)
+        if (values.rootkmskeyid) {
+          deployVmData.rootdiskkmskeyid = values.rootkmskeyid
+        }
         if (this.selectedTemplateConfiguration) {
           deployVmData['details[0].configurationId'] = this.selectedTemplateConfiguration.id
         }
@@ -2398,12 +2472,29 @@ export default {
             })
           }
         } else {
-          deployVmData.diskofferingid = values.diskofferingid
-          if (values.size) {
-            deployVmData.size = values.size
+          // When a KMS key is selected for data disk, we must use datadisksdetails format
+          if (values.datakmskeyid) {
+            deployVmData['datadisksdetails[0].diskofferingid'] = values.diskofferingid
+            deployVmData['datadisksdetails[0].deviceid'] = 1 // Device ID 1 for first data disk (0=root, 3=CD-ROM reserved)
+            if (values.size) {
+              deployVmData['datadisksdetails[0].size'] = values.size
+            }
+            deployVmData['datadisksdetails[0].kmskeyid'] = values.datakmskeyid
+            // Add IOPS if customized
+            if (this.isCustomizedDiskIOPS) {
+              deployVmData['datadisksdetails[0].miniops'] = this.diskIOpsMin
+              deployVmData['datadisksdetails[0].maxiops'] = this.diskIOpsMax
+            }
+          } else {
+            // Legacy format when no KMS key
+            deployVmData.diskofferingid = values.diskofferingid
+            if (values.size) {
+              deployVmData.size = values.size
+            }
           }
         }
-        if (this.isCustomizedDiskIOPS) {
+        // IOPS for non-KMS data disks (KMS data disks IOPS handled above in datadisksdetails)
+        if (this.isCustomizedDiskIOPS && !values.datakmskeyid) {
           deployVmData['details[0].minIopsDo'] = this.diskIOpsMin
           deployVmData['details[0].maxIopsDo'] = this.diskIOpsMax
         }
@@ -2613,7 +2704,9 @@ export default {
         this.owner.domainid = null
         this.owner.projectid = OwnerOptions.selectedProject
       }
-      this.resetData()
+      if (OwnerOptions.initialized) {
+        this.resetData()
+      }
     },
     fetchZones (zoneId, listZoneAllow) {
       this.zones = []
@@ -3077,6 +3170,7 @@ export default {
       this.selectedBackupOffering = null
       this.fetchZoneOptions()
       this.updateZoneAllowsBackupOperations()
+      this.fetchKmsKeys()
     },
     onSelectPodId (value) {
       this.podId = value
@@ -3216,12 +3310,12 @@ export default {
           configuration.cpunumber = 0
           configuration.cpuspeed = 0
           configuration.memory = 0
-          for (var harwareItem of configuration.hardwareItems) {
-            if (harwareItem.resourceType === 'Processor') {
-              configuration.cpunumber = harwareItem.virtualQuantity
-              configuration.cpuspeed = harwareItem.reservation
-            } else if (harwareItem.resourceType === 'Memory') {
-              configuration.memory = harwareItem.virtualQuantity
+          for (var hardwareItem of configuration.hardwareItems) {
+            if (hardwareItem.resourceType === 'Processor') {
+              configuration.cpunumber = hardwareItem.virtualQuantity
+              configuration.cpuspeed = hardwareItem.reservation
+            } else if (hardwareItem.resourceType === 'Memory') {
+              configuration.memory = hardwareItem.virtualQuantity
             }
           }
           configurations.push(configuration)
