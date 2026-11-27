@@ -1310,6 +1310,7 @@
 "label.help": "Help",
 "label.hideipaddressusage": "Hide IP address usage",
 "label.home": "Home",
+"label.homepage": "Homepage",
 "label.host": "IP address",
 "label.host.alerts": "Hosts in alert state",
 "label.host.name": "Host name",

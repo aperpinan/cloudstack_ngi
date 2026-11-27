@@ -147,6 +147,12 @@ const vueConfig = {
         cookiePathRewrite: {
           '/client': '/'
         }
+      },
+      // RockyCloud portal (FastAPI on node1:8000), shown at /#/homepage
+      '/portal': {
+        target: process.env.PORTAL_URL || 'http://localhost:8000',
+        changeOrigin: true,
+        ws: false
       }
     },
     https: process.env.HTTPS_KEY ? {

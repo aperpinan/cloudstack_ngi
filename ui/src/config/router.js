@@ -215,6 +215,15 @@ export function asyncRouterMap () {
         },
         component: () => import('@/views/dashboard/Dashboard')
       },
+      {
+        path: '/homepage',
+        name: 'homepage',
+        meta: {
+          title: 'label.homepage',
+          icon: 'HomeOutlined'
+        },
+        component: () => import('@/views/plugins/RockyCloudPortal.vue')
+      },
 
       generateRouterMap(compute),
       generateRouterMap(storage),
